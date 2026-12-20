@@ -3,9 +3,7 @@ name: Build DXFrameGen EXE
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -15,22 +13,39 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout
+      - name: Baixar repositorio
         uses: actions/checkout@v4
 
-      - name: Localizar projeto
+      - name: Extrair projeto ZIP
         shell: pwsh
         run: |
-          $file = Get-ChildItem -Path . -Filter CMakeLists.txt -Recurse -File |
+          $cmake = Get-ChildItem -Recurse -File -Filter CMakeLists.txt |
             Select-Object -First 1
 
-          if (!$file) {
-            throw "CMakeLists.txt nao encontrado no repositorio"
+          if (!$cmake) {
+            $zip = Get-ChildItem -Recurse -File -Filter *.zip |
+              Where-Object { $_.Name -match "DXFrameGen" } |
+              Select-Object -First 1
+
+            if (!$zip) {
+              throw "Envie DXFrameGen-source.zip ao repositorio."
+            }
+
+            Expand-Archive -LiteralPath $zip.FullName `
+              -DestinationPath extracted -Force
           }
 
-          $dir = $file.Directory.FullName
-          "PROJECT_DIR=$dir" >> $env:GITHUB_ENV
-          Write-Host "Projeto encontrado: $dir"
+      - name: Encontrar CMakeLists
+        shell: pwsh
+        run: |
+          $cmake = Get-ChildItem -Recurse -File -Filter CMakeLists.txt |
+            Select-Object -First 1
+
+          if (!$cmake) {
+            throw "CMakeLists.txt nao encontrado apos extracao."
+          }
+
+          "PROJECT_DIR=$($cmake.Directory.FullName)" >> $env:GITHUB_ENV
 
       - name: Configurar CMake
         shell: pwsh
@@ -38,25 +53,26 @@ jobs:
           cmake -S "$env:PROJECT_DIR" -B build -A x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Compilar EXE
+      - name: Compilar C++
         shell: pwsh
         run: |
           cmake --build build --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Empacotar
+      - name: Preparar executavel
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist
+
           Copy-Item build/Release/DXFrameGen.exe dist/
           Copy-Item build/Release/shaders dist/ -Recurse
-          Compress-Archive -Path dist/* -DestinationPath DXFrameGen-Windows-x64.zip -Force
 
-      - name: Upload EXE e ZIP
+          Compress-Archive -Path dist/* `
+            -DestinationPath DXFrameGen-Windows-x64.zip -Force
+
+      - name: Disponibilizar download
         uses: actions/upload-artifact@v4
         with:
           name: DXFrameGen-Windows-x64
-          path: |
-            dist/
-            DXFrameGen-Windows-x64.zip
+          path: DXFrameGen-Windows-x64.zip
           if-no-files-found: error
