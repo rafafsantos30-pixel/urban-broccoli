@@ -1,13 +1,14 @@
-name: Build Windows x64
+name: Build DXFrameGen EXE
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
-    tags: ['v*']
+    branches:
+      - main
+      - master
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -17,28 +18,45 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configure CMake
-        run: cmake -S . -B build -A x64
-
-      - name: Compile
-        run: cmake --build build --config Release --parallel
-
-      - name: Package
+      - name: Localizar projeto
         shell: pwsh
         run: |
-          Compress-Archive -Path build/Release/DXFrameGen.exe,build/Release/shaders,README.md -DestinationPath DXFrameGen-Windows-x64.zip
+          $file = Get-ChildItem -Path . -Filter CMakeLists.txt -Recurse -File |
+            Select-Object -First 1
 
-      - name: Upload artifact
+          if (!$file) {
+            throw "CMakeLists.txt nao encontrado no repositorio"
+          }
+
+          $dir = $file.Directory.FullName
+          "PROJECT_DIR=$dir" >> $env:GITHUB_ENV
+          Write-Host "Projeto encontrado: $dir"
+
+      - name: Configurar CMake
+        shell: pwsh
+        run: |
+          cmake -S "$env:PROJECT_DIR" -B build -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar EXE
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Empacotar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Copy-Item build/Release/DXFrameGen.exe dist/
+          Copy-Item build/Release/shaders dist/ -Recurse
+          Compress-Archive -Path dist/* -DestinationPath DXFrameGen-Windows-x64.zip -Force
+
+      - name: Upload EXE e ZIP
         uses: actions/upload-artifact@v4
         with:
           name: DXFrameGen-Windows-x64
           path: |
-            build/Release/DXFrameGen.exe
+            dist/
             DXFrameGen-Windows-x64.zip
-
-      - name: Publish Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: gh release create $env:GITHUB_REF_NAME DXFrameGen-Windows-x64.zip --generate-notes
+          if-no-files-found: error
